@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Search, MapPin, Heart, Plus, Menu, X, ArrowRight, SlidersHorizontal, Smartphone, Sofa, Bike, Shirt, BookOpen, Dumbbell, Camera, ChevronDown, MessageCircle, ShieldCheck, Sparkles } from 'lucide-react'
 import './style.css'
+import { backendCall, getBackendConfig, getStoredToken, isBackendConfigured, setStoredToken } from './lib/backend'
 
 const categories = [
   { name: 'Mobiles', icon: Smartphone },
@@ -31,29 +32,169 @@ function App() {
   const [saved, setSaved] = useState([])
   const [showSell, setShowSell] = useState(false)
   const [showLogin, setShowLogin] = useState(false)
+  const [authMode, setAuthMode] = useState('signIn')
+  const [authForm, setAuthForm] = useState({ name: '', email: '', password: '' })
+  const [user, setUser] = useState(null)
+  const [backendState, setBackendState] = useState('checking')
   const [mobileMenu, setMobileMenu] = useState(false)
   const [notice, setNotice] = useState('')
   const [form, setForm] = useState({ title: '', price: '', location: 'Mumbai', category: 'Mobiles', condition: 'Good', image: '' })
+
+  const toCard = item => ({
+    id: item.listingId || item.id,
+    title: item.title,
+    price: Number(item.price),
+    location: [item.area, item.city].filter(Boolean).join(', '),
+    time: item.createdAt ? new Date(item.createdAt).toLocaleDateString('en-IN') : 'Recently',
+    category: item.category,
+    condition: item.condition || 'Good',
+    image: (item.images && item.images[0]) || item.image || 'https://images.unsplash.com/photo-1491553895911-0055eca6402d?auto=format&fit=crop&w=900&q=85',
+    sellerId: item.sellerId,
+    description: item.description || ''
+  })
+
+  useEffect(() => {
+    let active = true
+    async function connect() {
+      if (!isBackendConfigured()) {
+        setBackendState('demo')
+        return
+      }
+      try {
+        const result = await backendCall('listListings', { city: 'Mumbai', limit: 60 })
+        if (!result.ok) throw new Error(result.error)
+        if (!active) return
+        setListings(result.data.items.map(toCard))
+        setBackendState('live')
+        const token = getStoredToken()
+        if (token) {
+          const me = await backendCall('me', { token })
+          if (me.ok && active) setUser(me.data)
+          else setStoredToken('')
+          if (me.ok && active) {
+            const favorites = await backendCall('listFavorites', { token })
+            if (favorites.ok && active) setSaved(favorites.data.items.map(item => item.listingId))
+          }
+        }
+      } catch (error) {
+        if (active) {
+          setBackendState('error')
+          setNotice(error.message || 'Could not connect to the ReSell backend.')
+        }
+      }
+    }
+    connect()
+    return () => { active = false }
+  }, [])
 
   const visible = useMemo(() => listings.filter(item => {
     const matchesQuery = (item.title + ' ' + item.location + ' ' + item.category).toLowerCase().includes(query.toLowerCase())
     return matchesQuery && (category === 'All' || item.category === category)
   }), [listings, query, category])
 
-  function postListing(e) {
+  async function postListing(e) {
     e.preventDefault()
     if (!form.title.trim() || !form.price || Number(form.price) <= 0) return
-    setListings([{ ...form, id: Date.now(), price: Number(form.price), time: 'Just now', image: form.image || 'https://images.unsplash.com/photo-1491553895911-0055eca6402d?auto=format&fit=crop&w=900&q=85' }, ...listings])
+    if (backendState === 'live') {
+      if (!user) {
+        setShowSell(false)
+        setShowLogin(true)
+        setNotice('Sign in to publish your listing.')
+        return
+      }
+      const result = await backendCall('createListing', {
+        token: getStoredToken(), title: form.title, price: Number(form.price),
+        category: form.category, condition: form.condition, area: form.location,
+        city: 'Mumbai', description: ''
+      })
+      if (!result.ok) {
+        setNotice(result.error)
+        return
+      }
+      setListings(current => [toCard(result.data), ...current])
+    } else {
+      setListings(current => [{ ...form, id: Date.now(), price: Number(form.price), time: 'Just now', image: form.image || 'https://images.unsplash.com/photo-1491553895911-0055eca6402d?auto=format&fit=crop&w=900&q=85' }, ...current])
+    }
     setShowSell(false)
     setForm({ title: '', price: '', location: 'Mumbai', category: 'Mobiles', condition: 'Good', image: '' })
     setCategory('All')
     setQuery('')
-    setNotice('Your demo listing has been added.')
-    setTimeout(() => setNotice(''), 3500)
+    setNotice(backendState === 'live' ? 'Your listing is now live.' : 'Demo listing added locally. Connect the backend to publish for everyone.')
+    setTimeout(() => setNotice(''), 4500)
   }
 
-  function toggleSaved(id) {
+  async function toggleSaved(id) {
+    if (backendState === 'live') {
+      if (!user) {
+        setShowLogin(true)
+        setNotice('Sign in to save listings.')
+        return
+      }
+      const result = await backendCall('toggleFavorite', { token: getStoredToken(), listingId: id })
+      if (!result.ok) {
+        setNotice(result.error)
+        return
+      }
+      setSaved(current => result.data.saved ? [...current, id] : current.filter(x => x !== id))
+      return
+    }
     setSaved(current => current.includes(id) ? current.filter(x => x !== id) : [...current, id])
+  }
+
+  async function submitAuth(e) {
+    e.preventDefault()
+    const action = authMode === 'signUp' ? 'signUp' : 'signIn'
+    const result = await backendCall(action, authForm)
+    if (!result.ok) {
+      setNotice(result.error)
+      return
+    }
+    setStoredToken(result.data.token)
+    setUser(result.data.user)
+    setShowLogin(false)
+    setAuthForm({ name: '', email: '', password: '' })
+    setNotice('Welcome to ReSell, ' + result.data.user.name + '.')
+    if (backendState === 'live') {
+      const favorites = await backendCall('listFavorites', { token: result.data.token })
+      if (favorites.ok) setSaved(favorites.data.items.map(item => item.listingId))
+    }
+  }
+
+  async function googleSignIn() {
+    try {
+      const config = await getBackendConfig()
+      if (!config.ok || !config.data.googleClientId) {
+        setNotice('Google sign-in is not configured yet. Use email sign-in for now.')
+        return
+      }
+      if (!window.google?.accounts?.id) {
+        await new Promise((resolve, reject) => {
+          const script = document.createElement('script')
+          script.src = 'https://accounts.google.com/gsi/client'
+          script.async = true
+          script.onload = resolve
+          script.onerror = reject
+          document.head.appendChild(script)
+        })
+      }
+      window.google.accounts.id.initialize({
+        client_id: config.data.googleClientId,
+        callback: async response => {
+          const result = await backendCall('googleSignIn', { idToken: response.credential })
+          if (!result.ok) {
+            setNotice(result.error)
+            return
+          }
+          setStoredToken(result.data.token)
+          setUser(result.data.user)
+          setShowLogin(false)
+          setNotice('Signed in with Google.')
+        }
+      })
+      window.google.accounts.id.prompt()
+    } catch (error) {
+      setNotice(error.message || 'Google sign-in could not start.')
+    }
   }
 
   return <div className="app-shell">
@@ -63,10 +204,10 @@ function App() {
       <nav className={mobileMenu ? 'nav-links open' : 'nav-links'}>
         <a href="#browse" onClick={() => setMobileMenu(false)}>Browse</a>
         <a href="#how" onClick={() => setMobileMenu(false)}>How it works</a>
-        <button className="text-button" onClick={() => { setShowLogin(true); setMobileMenu(false) }}>Log in</button>
+        <button className="text-button" onClick={() => { setShowLogin(true); setMobileMenu(false) }}>{user ? user.name : 'Log in'}</button>
       </nav>
       <div className="header-actions">
-        <button className="login-button" onClick={() => setShowLogin(true)}>Log in</button>
+        <button className="login-button" onClick={() => user ? (setStoredToken(''), setUser(null), setNotice('You are signed out.')) : setShowLogin(true)}>{user ? 'Log out' : 'Log in'}</button>
         <button className="sell-button" onClick={() => setShowSell(true)}><Plus size={17}/> Sell an item</button>
       </div>
       <button className="menu-button" onClick={() => setMobileMenu(!mobileMenu)} aria-label="Toggle menu">{mobileMenu ? <X/> : <Menu/>}</button>
@@ -115,7 +256,7 @@ function App() {
 
     {notice && <div className="toast">{notice}</div>}
     {showSell && <div className="modal-backdrop" onClick={() => setShowSell(false)}><div className="modal" onClick={e => e.stopPropagation()}><button className="modal-close" onClick={() => setShowSell(false)}><X/></button><span className="eyebrow">MAKE SOMEONE'S DAY</span><h2>Post an item</h2><p className="modal-subtitle">Create a sample listing. Account and photo uploads will be connected in a later step.</p><form onSubmit={postListing}><label>What are you selling?<input required value={form.title} onChange={e => setForm({...form,title:e.target.value})} placeholder="e.g. Study table in great condition"/></label><div className="form-two"><label>Price (₹)<input required type="number" min="1" value={form.price} onChange={e => setForm({...form,price:e.target.value})} placeholder="2500"/></label><label>Category<select value={form.category} onChange={e => setForm({...form,category:e.target.value})}>{categories.map(c => <option key={c.name}>{c.name}</option>)}</select></label></div><label>Area in Mumbai<input value={form.location} onChange={e => setForm({...form,location:e.target.value})} placeholder="e.g. Goregaon West"/></label><label>Photo URL <input value={form.image} onChange={e => setForm({...form,image:e.target.value})} placeholder="Optional image link"/></label><button className="sell-button submit-button" type="submit">Publish demo listing <ArrowRight size={16}/></button></form></div></div>}
-    {showLogin && <div className="modal-backdrop" onClick={() => setShowLogin(false)}><div className="modal login-modal" onClick={e => e.stopPropagation()}><button className="modal-close" onClick={() => setShowLogin(false)}><X/></button><span className="eyebrow">WELCOME TO RESELL</span><h2>Good to see you.</h2><p className="modal-subtitle">Sign-in will be enabled when the free account service is connected.</p><button className="google-button" onClick={() => { setShowLogin(false); setNotice('Login is coming in the next setup step.'); setTimeout(() => setNotice(''),3000) }}>Continue with Google</button><button className="email-button" onClick={() => { setShowLogin(false); setNotice('Email sign-in is coming in the next setup step.'); setTimeout(() => setNotice(''),3000) }}>Continue with email</button><small className="fine-print">No account is created in this preview.</small></div></div>}
+    {showLogin && <div className="modal-backdrop" onClick={() => setShowLogin(false)}><div className="modal login-modal" onClick={e => e.stopPropagation()}><button className="modal-close" onClick={() => setShowLogin(false)}><X/></button><span className="eyebrow">WELCOME TO RESELL</span><h2>{authMode === 'signUp' ? 'Create your account.' : 'Good to see you.'}</h2><p className="modal-subtitle">{backendState === 'live' ? 'Sign in to save finds, publish ads and message sellers.' : 'Account access becomes active after the Google backend is connected.'}</p><button className="google-button" type="button" onClick={googleSignIn}>Continue with Google</button><div className="auth-divider"><span>or use email</span></div><form onSubmit={submitAuth}>{authMode === 'signUp' && <label>Your name<input required minLength="2" value={authForm.name} onChange={e => setAuthForm({...authForm,name:e.target.value})} placeholder="Your name"/></label>}<label>Email address<input required type="email" autoComplete="email" value={authForm.email} onChange={e => setAuthForm({...authForm,email:e.target.value})} placeholder="you@example.com"/></label><label>Password<input required type="password" minLength={authMode === 'signUp' ? 10 : 1} autoComplete={authMode === 'signUp' ? 'new-password' : 'current-password'} value={authForm.password} onChange={e => setAuthForm({...authForm,password:e.target.value})} placeholder={authMode === 'signUp' ? 'At least 10 characters' : 'Your password'}/></label><button className="sell-button submit-button" type="submit">{authMode === 'signUp' ? 'Create account' : 'Sign in'} <ArrowRight size={16}/></button></form><button className="email-button" type="button" onClick={() => setAuthMode(authMode === 'signUp' ? 'signIn' : 'signUp')}>{authMode === 'signUp' ? 'Already have an account? Sign in' : 'New to ReSell? Create an account'}</button><small className="fine-print">Your password is never stored in the browser database.</small></div></div>}
   </div>
 }
 
