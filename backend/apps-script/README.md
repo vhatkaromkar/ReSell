@@ -1,0 +1,1 @@
+Apps Script source files are in this folder. Follow the root README for setup and deployment steps.
