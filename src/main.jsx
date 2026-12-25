@@ -129,13 +129,17 @@ function App() {
   async function postListing(e) {
     e.preventDefault()
     if (!form.title.trim() || !form.price || Number(form.price) <= 0) return
+    if (!user) {
+      setShowSell(false)
+      setShowLogin(true)
+      setNotice('Create an account or sign in before publishing a listing.')
+      return
+    }
+    if (backendState !== 'live') {
+      setNotice('The marketplace backend is unavailable. Please try again when the connection is live.')
+      return
+    }
     if (backendState === 'live') {
-      if (!user) {
-        setShowSell(false)
-        setShowLogin(true)
-        setNotice('Sign in to publish your listing.')
-        return
-      }
       if (imageFile && (!['image/jpeg','image/png','image/webp'].includes(imageFile.type) || imageFile.size > 1500000)) {
         setNotice('Choose a JPG, PNG or WebP photo under 1.5 MB.')
         return
@@ -164,12 +168,16 @@ function App() {
   }
 
   async function toggleSaved(id) {
+    if (!user) {
+      setShowLogin(true)
+      setNotice('Create an account or sign in to save listings.')
+      return
+    }
+    if (backendState !== 'live') {
+      setNotice('The marketplace backend is unavailable. Please try again when the connection is live.')
+      return
+    }
     if (backendState === 'live') {
-      if (!user) {
-        setShowLogin(true)
-        setNotice('Sign in to save listings.')
-        return
-      }
       const result = await backendCall('toggleFavorite', { token: getStoredToken(), listingId: id })
       if (!result.ok) {
         setNotice(result.error)
