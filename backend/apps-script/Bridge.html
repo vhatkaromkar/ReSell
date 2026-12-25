@@ -1,0 +1,39 @@
+<!doctype html>
+<html>
+<head><base target="_top"><meta charset="utf-8"></head>
+<body>
+<script>
+(function () {
+  'use strict';
+  const ALLOWED_PARENT = 'https://vhatkaromkar.github.io';
+  const parentOrigin = document.referrer ? new URL(document.referrer).origin : '';
+  if (parentOrigin !== ALLOWED_PARENT) {
+    document.body.textContent = 'ReSell connection refused: untrusted parent page.';
+    return;
+  }
+  function send(message) {
+    window.parent.postMessage(Object.assign({ source: 'resell-gas-bridge' }, message), ALLOWED_PARENT);
+  }
+  window.addEventListener('message', function (event) {
+    if (event.origin !== ALLOWED_PARENT || !event.data || event.data.source !== 'resell-web') return;
+    const id = event.data.id;
+    if (event.data.type === 'config') {
+      google.script.run
+        .withSuccessHandler(result => send({ id, ok: true, data: result }))
+        .withFailureHandler(error => send({ id, ok: false, error: error.message || 'Connection failed.' }))
+        .getPublicConfig();
+      return;
+    }
+    if (event.data.type === 'call') {
+      google.script.run
+        .withSuccessHandler(result => send({ id, result }))
+        .withFailureHandler(error => send({ id, result: { ok: false, error: error.message || 'Request failed.' } }))
+        .apiCall(String(event.data.action || ''), event.data.payload || {});
+    }
+  });
+  send({ type: 'ready' });
+})();
+</script>
+<p style="font:13px Arial;color:#667">ReSell secure connection is ready.</p>
+</body>
+</html>
