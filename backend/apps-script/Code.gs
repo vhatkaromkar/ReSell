@@ -116,7 +116,8 @@ function apiListListings(p) {
   filtered.sort((a,b) => new Date(b.createdAt) - new Date(a.createdAt));
   const limit = Math.min(Math.max(Number(p.limit) || 24, 1), 60);
   const offset = Math.max(Number(p.offset) || 0, 0);
-  return { items: filtered.slice(offset, offset + limit).map(publicListing_), total: filtered.length, offset, limit };
+  const usersById = Object.fromEntries(rows_('Users').map(u => [u.userId, u]));
+  return { items: filtered.slice(offset, offset + limit).map(r => publicListing_(r, usersById)), total: filtered.length, offset, limit };
 }
 
 function apiGetListing(p) {
@@ -248,7 +249,8 @@ function apiToggleFavorite(p) {
 function apiListFavorites(p) {
   const user = requireUser_(p.token);
   const ids = rows_('Favorites').filter(r => r.userId === user.userId).map(r => r.listingId);
-  const items = rows_('Listings').filter(r => ids.indexOf(r.listingId) >= 0 && r.status === 'active').map(publicListing_);
+  const usersById = Object.fromEntries(rows_('Users').map(u => [u.userId, u]));
+  const items = rows_('Listings').filter(r => ids.indexOf(r.listingId) >= 0 && r.status === 'active').map(r => publicListing_(r, usersById));
   return { items };
 }
 
@@ -354,10 +356,10 @@ function publicConversation_(c,userId) {
   return {conversationId:c.conversationId,listingId:c.listingId,listingTitle:listing ? listing.title : 'Listing',otherUser:other ? {userId:other.userId,name:other.name,avatarUrl:other.avatarUrl} : null,lastMessage:c.lastMessage,lastMessageAt:c.lastMessageAt,createdAt:c.createdAt};
 }
 
-function publicListing_(r) {
+function publicListing_(r, usersById) {
   let images = [];
   try { images = JSON.parse(r.imageUrls || '[]'); } catch(e) {}
-  const seller = rows_('Users').find(u => u.userId === r.sellerId);
+  const seller = usersById ? usersById[r.sellerId] : rows_('Users').find(u => u.userId === r.sellerId);
   return {listingId:r.listingId,sellerId:r.sellerId,sellerName:seller ? seller.name : 'Member',title:r.title,description:r.description,price:Number(r.price),category:r.category,condition:r.condition,area:r.area,city:r.city,state:r.state,latitude:r.latitude,longitude:r.longitude,images,views:Number(r.views || 0),createdAt:r.createdAt,updatedAt:r.updatedAt};
 }
 
