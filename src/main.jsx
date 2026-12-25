@@ -47,6 +47,10 @@ function App() {
   const [notice, setNotice] = useState('')
   const [form, setForm] = useState({ title: '', price: '', location: 'Mumbai', category: 'Mobiles', condition: 'Good', image: '' })
   const [imageFile, setImageFile] = useState(null)
+  const [showChat, setShowChat] = useState(false)
+  const [activeConversation, setActiveConversation] = useState(null)
+  const [messages, setMessages] = useState([])
+  const [messageDraft, setMessageDraft] = useState('')
 
   const toCard = item => ({
     id: item.listingId || item.id,
@@ -94,6 +98,28 @@ function App() {
     connect()
     return () => { active = false }
   }, [])
+
+  useEffect(() => {
+    if (!activeConversation || !user || backendState !== 'live') return
+    let active = true
+    const loadMessages = async () => {
+      const result = await backendCall('listMessages', {
+        token: getStoredToken(), conversationId: activeConversation.conversationId
+      })
+      if (result.ok && active) {
+        setMessages(result.data.items)
+        await backendCall('markMessagesRead', {
+          token: getStoredToken(), conversationId: activeConversation.conversationId
+        })
+      }
+    }
+    loadMessages()
+    const timer = window.setInterval(loadMessages, 5000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [activeConversation, user, backendState])
 
   const visible = useMemo(() => listings.filter(item => {
     const matchesQuery = (item.title + ' ' + item.location + ' ' + item.category).toLowerCase().includes(query.toLowerCase())
@@ -153,6 +179,36 @@ function App() {
       return
     }
     setSaved(current => current.includes(id) ? current.filter(x => x !== id) : [...current, id])
+  }
+
+  async function contactSeller(item) {
+    if (!user) {
+      setShowLogin(true)
+      setNotice('Sign in to contact the seller.')
+      return
+    }
+    const result = await backendCall('createConversation', { token: getStoredToken(), listingId: item.id })
+    if (!result.ok) {
+      setNotice(result.error)
+      return
+    }
+    setActiveConversation(result.data)
+    setMessages([])
+    setShowChat(true)
+  }
+
+  async function sendMessage(e) {
+    e.preventDefault()
+    if (!messageDraft.trim() || !activeConversation) return
+    const result = await backendCall('sendMessage', {
+      token: getStoredToken(), conversationId: activeConversation.conversationId, body: messageDraft
+    })
+    if (!result.ok) {
+      setNotice(result.error)
+      return
+    }
+    setMessages(current => [...current, result.data])
+    setMessageDraft('')
   }
 
   async function submitAuth(e) {
@@ -265,7 +321,7 @@ function App() {
         <div className="results-line"><span>{visible.length} items to explore</span><span><MapPin size={14}/> Mumbai <ChevronDown size={13}/></span></div>
         {visible.length ? <div className="product-grid">{visible.map(item => <article className="product-card" key={item.id}>
           <div className="product-image"><img src={item.image} alt={item.title} loading="lazy"/>{item.featured && <span className="featured-tag">FEATURED</span>}<button className={saved.includes(item.id) ? 'save-button saved' : 'save-button'} onClick={() => toggleSaved(item.id)} aria-label="Save listing"><Heart size={18} fill={saved.includes(item.id) ? 'currentColor' : 'none'}/></button></div>
-          <div className="product-info"><div className="product-price">{money(item.price)}</div><h3>{item.title}</h3><div className="product-condition">{item.condition} condition</div><div className="product-location"><MapPin size={13}/>{item.location}<span>· {item.time}</span></div></div>
+          <div className="product-info"><div className="product-price">{money(item.price)}</div><h3>{item.title}</h3><div className="product-condition">{item.condition} condition</div><div className="product-location"><MapPin size={13}/>{item.location}<span>· {item.time}</span></div>{backendState === 'live' && <button className="contact-button" onClick={() => contactSeller(item)}><MessageCircle size={14}/> Contact seller</button>}</div>
         </article>)}</div> : <div className="empty-state"><Search size={28}/><h3>No matching finds just yet</h3><p>Try another search or browse all categories.</p><button onClick={() => { setQuery(''); setCategory('All') }}>Show all listings</button></div>}
       </section>
 
@@ -276,6 +332,7 @@ function App() {
 
     {notice && <div className="toast">{notice}</div>}
     {showSell && <div className="modal-backdrop" onClick={() => setShowSell(false)}><div className="modal" onClick={e => e.stopPropagation()}><button className="modal-close" onClick={() => setShowSell(false)}><X/></button><span className="eyebrow">MAKE SOMEONE'S DAY</span><h2>Post an item</h2><p className="modal-subtitle">Publish your item to the ReSell marketplace.</p><form onSubmit={postListing}><label>What are you selling?<input required value={form.title} onChange={e => setForm({...form,title:e.target.value})} placeholder="e.g. Study table in great condition"/></label><div className="form-two"><label>Price (₹)<input required type="number" min="1" value={form.price} onChange={e => setForm({...form,price:e.target.value})} placeholder="2500"/></label><label>Category<select value={form.category} onChange={e => setForm({...form,category:e.target.value})}>{categories.map(c => <option key={c.name}>{c.name}</option>)}</select></label></div><label>Area in Mumbai<input value={form.location} onChange={e => setForm({...form,location:e.target.value})} placeholder="e.g. Goregaon West"/></label><label>Item photo <input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => setImageFile(e.target.files?.[0] || null)}/><small className="fine-print">JPG, PNG or WebP · max 1.5 MB</small></label><button className="sell-button submit-button" type="submit">Publish listing <ArrowRight size={16}/></button></form></div></div>}
+    {showChat && activeConversation && <div className="modal-backdrop" onClick={() => setShowChat(false)}><div className="modal chat-modal" onClick={e => e.stopPropagation()}><button className="modal-close" onClick={() => setShowChat(false)}><X/></button><span className="eyebrow">RESELL MESSAGES</span><h2>{activeConversation.listingTitle}</h2><p className="modal-subtitle">Conversation with {activeConversation.otherUser?.name || 'seller'}</p><div className="chat-messages">{messages.map(message => <div key={message.messageId} className={message.senderId === user?.userId ? 'chat-message mine' : 'chat-message'}><p>{message.body}</p><small>{new Date(message.createdAt).toLocaleString('en-IN',{dateStyle:'short',timeStyle:'short'})}</small></div>)}</div><form className="chat-compose" onSubmit={sendMessage}><input value={messageDraft} onChange={e => setMessageDraft(e.target.value)} placeholder="Write a message…" maxLength="2000" aria-label="Message"/><button className="sell-button" type="submit" disabled={!messageDraft.trim()}>Send</button></form><small className="fine-print">Messages refresh automatically every 5 seconds.</small></div></div>}
     {showLogin && <div className="modal-backdrop" onClick={() => setShowLogin(false)}><div className="modal login-modal" onClick={e => e.stopPropagation()}><button className="modal-close" onClick={() => setShowLogin(false)}><X/></button><span className="eyebrow">WELCOME TO RESELL</span><h2>{authMode === 'signUp' ? 'Create your account.' : 'Good to see you.'}</h2><p className="modal-subtitle">{backendState === 'live' ? 'Sign in to save finds, publish ads and message sellers.' : 'Account access becomes active after the Google backend is connected.'}</p><button className="google-button" type="button" onClick={googleSignIn}>Continue with Google</button><div className="auth-divider"><span>or use email</span></div><form onSubmit={submitAuth}>{authMode === 'signUp' && <label>Your name<input required minLength="2" value={authForm.name} onChange={e => setAuthForm({...authForm,name:e.target.value})} placeholder="Your name"/></label>}<label>Email address<input required type="email" autoComplete="email" value={authForm.email} onChange={e => setAuthForm({...authForm,email:e.target.value})} placeholder="you@example.com"/></label><label>Password<input required type="password" minLength={authMode === 'signUp' ? 10 : 1} autoComplete={authMode === 'signUp' ? 'new-password' : 'current-password'} value={authForm.password} onChange={e => setAuthForm({...authForm,password:e.target.value})} placeholder={authMode === 'signUp' ? 'At least 10 characters' : 'Your password'}/></label><button className="sell-button submit-button" type="submit">{authMode === 'signUp' ? 'Create account' : 'Sign in'} <ArrowRight size={16}/></button></form><button className="email-button" type="button" onClick={() => setAuthMode(authMode === 'signUp' ? 'signIn' : 'signUp')}>{authMode === 'signUp' ? 'Already have an account? Sign in' : 'New to ReSell? Create an account'}</button><small className="fine-print">Your password is never stored in the browser database.</small></div></div>}
   </div>
 }
