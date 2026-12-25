@@ -7,7 +7,7 @@
 const RESSELL = {
   VERSION: '1.0.0',
   TABLES: {
-    Users: ['userId','name','email','passwordHash','salt','googleSub','avatarUrl','createdAt','status'],
+    Users: ['userId','name','email','mobile','passwordHash','salt','googleSub','avatarUrl','createdAt','status'],
     Listings: ['listingId','sellerId','title','description','price','category','condition','area','city','state','latitude','longitude','imageUrls','status','views','createdAt','updatedAt'],
     Favorites: ['favoriteId','userId','listingId','createdAt'],
     Conversations: ['conversationId','listingId','buyerId','sellerId','lastMessage','lastMessageAt','createdAt','status'],
@@ -32,6 +32,15 @@ function setupResell() {
       sheet.setFrozenRows(1);
     });
   }
+  // Add newly introduced columns to an existing database without deleting user data.
+  const usersSheet = SpreadsheetApp.openById(spreadsheetId).getSheetByName('Users');
+  const existingHeaders = usersSheet.getRange(1, 1, 1, usersSheet.getLastColumn()).getValues()[0];
+  RESSELL.TABLES.Users.forEach(header => {
+    if (existingHeaders.indexOf(header) < 0) {
+      usersSheet.getRange(1, usersSheet.getLastColumn() + 1).setValue(header);
+      existingHeaders.push(header);
+    }
+  });
   let folderId = props.getProperty('IMAGE_FOLDER_ID');
   if (!folderId) {
     const folder = DriveApp.createFolder('ReSell Listing Images');
@@ -131,27 +140,35 @@ function apiGetListing(p) {
 function apiSignUp(p) {
   const name = clean_(p.name, 80);
   const email = email_(p.email);
+  const mobile = mobile_(p.mobile);
   const password = String(p.password || '');
   if (name.length < 2) throw new Error('Enter your name.');
   if (password.length < 10) throw new Error('Password must be at least 10 characters.');
-  if (rows_('Users').some(u => u.email === email)) throw new Error('An account with this email already exists.');
+  const users = rows_('Users');
+  if (users.some(u => u.email === email)) throw new Error('An account with this email already exists.');
+  if (users.some(u => mobile_(u.mobile || '') === mobile)) throw new Error('An account with this mobile number already exists.');
   const salt = Utilities.getUuid();
-  const user = { userId: Utilities.getUuid(), name, email, passwordHash: hashPassword_(salt, password), salt, googleSub: '', avatarUrl: '', createdAt: now_(), status: 'active' };
+  const user = { userId: Utilities.getUuid(), name, email, mobile, passwordHash: hashPassword_(salt, password), salt, googleSub: '', avatarUrl: '', createdAt: now_(), status: 'active' };
   append_('Users', user);
   return sessionFor_(user);
 }
 
 function apiSignIn(p) {
-  const email = email_(p.email);
+  const identifier = String(p.identifier || p.email || '').trim();
+  if (!identifier) throw new Error('Enter your email address or mobile number.');
+  const isEmail = identifier.indexOf('@') >= 0;
+  const normalized = isEmail ? email_(identifier) : mobile_(identifier);
   const password = String(p.password || '');
   const cache = CacheService.getScriptCache();
-  const attemptsKey = 'login-attempts:' + tokenKey_(email);
+  const attemptsKey = 'login-attempts:' + tokenKey_(normalized);
   const attempts = Number(cache.get(attemptsKey) || 0);
   if (attempts >= 8) throw new Error('Too many attempts. Please wait 15 minutes before trying again.');
-  const user = rows_('Users').find(u => u.email === email && u.status === 'active');
+  const user = rows_('Users').find(u =>
+    u.status === 'active' && (isEmail ? u.email === normalized : mobile_(u.mobile || '') === normalized)
+  );
   if (!user || !user.passwordHash || hashPassword_(user.salt, password) !== user.passwordHash) {
     cache.put(attemptsKey, String(attempts + 1), 900);
-    throw new Error('Email or password is incorrect.');
+    throw new Error('Email/mobile number or password is incorrect.');
   }
   cache.remove(attemptsKey);
   return sessionFor_(user);
@@ -364,7 +381,7 @@ function publicListing_(r, usersById) {
 }
 
 function publicUser_(u) {
-  return {userId:u.userId,name:u.name,email:u.email,avatarUrl:u.avatarUrl || '',createdAt:u.createdAt};
+  return {userId:u.userId,name:u.name,email:u.email,mobile:u.mobile || '',avatarUrl:u.avatarUrl || '',createdAt:u.createdAt};
 }
 
 function db_() {
@@ -436,6 +453,14 @@ function hashPassword_(salt,password) {
 
 function tokenKey_(token) {
   return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,String(token),Utilities.Charset.UTF_8)).replace(/=+$/,'');
+}
+
+function mobile_(value) {
+  let mobile = String(value || '').replace(/[\\s()-]/g, '');
+  if (mobile.startsWith('+91')) mobile = mobile.slice(3);
+  else if (mobile.startsWith('91') && mobile.length === 12) mobile = mobile.slice(2);
+  if (!/^[6-9]\\d{9}$/.test(mobile)) throw new Error('Enter a valid 10-digit Indian mobile number.');
+  return '+91' + mobile;
 }
 
 function email_(value) {
