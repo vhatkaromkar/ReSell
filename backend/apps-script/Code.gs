@@ -143,10 +143,16 @@ function apiSignUp(p) {
 function apiSignIn(p) {
   const email = email_(p.email);
   const password = String(p.password || '');
+  const cache = CacheService.getScriptCache();
+  const attemptsKey = 'login-attempts:' + tokenKey_(email);
+  const attempts = Number(cache.get(attemptsKey) || 0);
+  if (attempts >= 8) throw new Error('Too many attempts. Please wait 15 minutes before trying again.');
   const user = rows_('Users').find(u => u.email === email && u.status === 'active');
   if (!user || !user.passwordHash || hashPassword_(user.salt, password) !== user.passwordHash) {
+    cache.put(attemptsKey, String(attempts + 1), 900);
     throw new Error('Email or password is incorrect.');
   }
+  cache.remove(attemptsKey);
   return sessionFor_(user);
 }
 
@@ -415,8 +421,15 @@ function deleteRow_(name,key,value) {
 }
 
 function hashPassword_(salt,password) {
-  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,salt + ':' + password,Utilities.Charset.UTF_8);
-  return Utilities.base64Encode(bytes);
+  const secret = PropertiesService.getScriptProperties().getProperty('TOKEN_SECRET');
+  if (!secret) throw new Error('Backend secret is missing. Run setupResell() first.');
+  let value = salt + ':' + password;
+  for (let i = 0; i < 5000; i++) {
+    value = Utilities.base64EncodeWebSafe(
+      Utilities.computeHmacSha256Signature(value, secret, Utilities.Charset.UTF_8)
+    );
+  }
+  return value;
 }
 
 function tokenKey_(token) {
