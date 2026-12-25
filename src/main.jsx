@@ -25,6 +25,13 @@ const initialListings = [
 
 const money = n => '₹' + Number(n).toLocaleString('en-IN')
 
+const readFileAsDataUrl = file => new Promise((resolve, reject) => {
+  const reader = new FileReader()
+  reader.onload = () => resolve(reader.result)
+  reader.onerror = () => reject(new Error('Could not read the selected photo.'))
+  reader.readAsDataURL(file)
+})
+
 function App() {
   const [listings, setListings] = useState(initialListings)
   const [query, setQuery] = useState('')
@@ -39,6 +46,7 @@ function App() {
   const [mobileMenu, setMobileMenu] = useState(false)
   const [notice, setNotice] = useState('')
   const [form, setForm] = useState({ title: '', price: '', location: 'Mumbai', category: 'Mobiles', condition: 'Good', image: '' })
+  const [imageFile, setImageFile] = useState(null)
 
   const toCard = item => ({
     id: item.listingId || item.id,
@@ -102,10 +110,15 @@ function App() {
         setNotice('Sign in to publish your listing.')
         return
       }
+      if (imageFile && (!['image/jpeg','image/png','image/webp'].includes(imageFile.type) || imageFile.size > 1500000)) {
+        setNotice('Choose a JPG, PNG or WebP photo under 1.5 MB.')
+        return
+      }
+      const images = imageFile ? [{ data: await readFileAsDataUrl(imageFile), mimeType: imageFile.type }] : []
       const result = await backendCall('createListing', {
         token: getStoredToken(), title: form.title, price: Number(form.price),
         category: form.category, condition: form.condition, area: form.location,
-        city: 'Mumbai', description: ''
+        city: 'Mumbai', description: '', images
       })
       if (!result.ok) {
         setNotice(result.error)
@@ -117,6 +130,7 @@ function App() {
     }
     setShowSell(false)
     setForm({ title: '', price: '', location: 'Mumbai', category: 'Mobiles', condition: 'Good', image: '' })
+    setImageFile(null)
     setCategory('All')
     setQuery('')
     setNotice(backendState === 'live' ? 'Your listing is now live.' : 'Demo listing added locally. Connect the backend to publish for everyone.')
@@ -261,7 +275,7 @@ function App() {
     <footer><a className="brand" href="#home"><span className="brand-mark">r</span><span>ReSell<span className="brand-dot">.</span></span></a><span>Good things deserve another go.</span><span>© 2026 ReSell · Mumbai, India</span></footer>
 
     {notice && <div className="toast">{notice}</div>}
-    {showSell && <div className="modal-backdrop" onClick={() => setShowSell(false)}><div className="modal" onClick={e => e.stopPropagation()}><button className="modal-close" onClick={() => setShowSell(false)}><X/></button><span className="eyebrow">MAKE SOMEONE'S DAY</span><h2>Post an item</h2><p className="modal-subtitle">Publish your item to the ReSell marketplace.</p><form onSubmit={postListing}><label>What are you selling?<input required value={form.title} onChange={e => setForm({...form,title:e.target.value})} placeholder="e.g. Study table in great condition"/></label><div className="form-two"><label>Price (₹)<input required type="number" min="1" value={form.price} onChange={e => setForm({...form,price:e.target.value})} placeholder="2500"/></label><label>Category<select value={form.category} onChange={e => setForm({...form,category:e.target.value})}>{categories.map(c => <option key={c.name}>{c.name}</option>)}</select></label></div><label>Area in Mumbai<input value={form.location} onChange={e => setForm({...form,location:e.target.value})} placeholder="e.g. Goregaon West"/></label><label>Photo URL <input value={form.image} onChange={e => setForm({...form,image:e.target.value})} placeholder="Optional image link"/></label><button className="sell-button submit-button" type="submit">Publish listing <ArrowRight size={16}/></button></form></div></div>}
+    {showSell && <div className="modal-backdrop" onClick={() => setShowSell(false)}><div className="modal" onClick={e => e.stopPropagation()}><button className="modal-close" onClick={() => setShowSell(false)}><X/></button><span className="eyebrow">MAKE SOMEONE'S DAY</span><h2>Post an item</h2><p className="modal-subtitle">Publish your item to the ReSell marketplace.</p><form onSubmit={postListing}><label>What are you selling?<input required value={form.title} onChange={e => setForm({...form,title:e.target.value})} placeholder="e.g. Study table in great condition"/></label><div className="form-two"><label>Price (₹)<input required type="number" min="1" value={form.price} onChange={e => setForm({...form,price:e.target.value})} placeholder="2500"/></label><label>Category<select value={form.category} onChange={e => setForm({...form,category:e.target.value})}>{categories.map(c => <option key={c.name}>{c.name}</option>)}</select></label></div><label>Area in Mumbai<input value={form.location} onChange={e => setForm({...form,location:e.target.value})} placeholder="e.g. Goregaon West"/></label><label>Item photo <input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => setImageFile(e.target.files?.[0] || null)}/><small className="fine-print">JPG, PNG or WebP · max 1.5 MB</small></label><button className="sell-button submit-button" type="submit">Publish listing <ArrowRight size={16}/></button></form></div></div>}
     {showLogin && <div className="modal-backdrop" onClick={() => setShowLogin(false)}><div className="modal login-modal" onClick={e => e.stopPropagation()}><button className="modal-close" onClick={() => setShowLogin(false)}><X/></button><span className="eyebrow">WELCOME TO RESELL</span><h2>{authMode === 'signUp' ? 'Create your account.' : 'Good to see you.'}</h2><p className="modal-subtitle">{backendState === 'live' ? 'Sign in to save finds, publish ads and message sellers.' : 'Account access becomes active after the Google backend is connected.'}</p><button className="google-button" type="button" onClick={googleSignIn}>Continue with Google</button><div className="auth-divider"><span>or use email</span></div><form onSubmit={submitAuth}>{authMode === 'signUp' && <label>Your name<input required minLength="2" value={authForm.name} onChange={e => setAuthForm({...authForm,name:e.target.value})} placeholder="Your name"/></label>}<label>Email address<input required type="email" autoComplete="email" value={authForm.email} onChange={e => setAuthForm({...authForm,email:e.target.value})} placeholder="you@example.com"/></label><label>Password<input required type="password" minLength={authMode === 'signUp' ? 10 : 1} autoComplete={authMode === 'signUp' ? 'new-password' : 'current-password'} value={authForm.password} onChange={e => setAuthForm({...authForm,password:e.target.value})} placeholder={authMode === 'signUp' ? 'At least 10 characters' : 'Your password'}/></label><button className="sell-button submit-button" type="submit">{authMode === 'signUp' ? 'Create account' : 'Sign in'} <ArrowRight size={16}/></button></form><button className="email-button" type="button" onClick={() => setAuthMode(authMode === 'signUp' ? 'signIn' : 'signUp')}>{authMode === 'signUp' ? 'Already have an account? Sign in' : 'New to ReSell? Create an account'}</button><small className="fine-print">Your password is never stored in the browser database.</small></div></div>}
   </div>
 }
