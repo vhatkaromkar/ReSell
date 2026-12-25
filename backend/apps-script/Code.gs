@@ -146,7 +146,7 @@ function apiSignUp(p) {
   if (password.length < 10) throw new Error('Password must be at least 10 characters.');
   const users = rows_('Users');
   if (users.some(u => u.email === email)) throw new Error('An account with this email already exists.');
-  if (users.some(u => mobile_(u.mobile || '') === mobile)) throw new Error('An account with this mobile number already exists.');
+  if (users.some(u => u.mobile && mobile_(u.mobile) === mobile)) throw new Error('An account with this mobile number already exists.');
   const salt = Utilities.getUuid();
   const user = { userId: Utilities.getUuid(), name, email, mobile, passwordHash: hashPassword_(salt, password), salt, googleSub: '', avatarUrl: '', createdAt: now_(), status: 'active' };
   append_('Users', user);
@@ -164,7 +164,7 @@ function apiSignIn(p) {
   const attempts = Number(cache.get(attemptsKey) || 0);
   if (attempts >= 8) throw new Error('Too many attempts. Please wait 15 minutes before trying again.');
   const user = rows_('Users').find(u =>
-    u.status === 'active' && (isEmail ? u.email === normalized : mobile_(u.mobile || '') === normalized)
+    u.status === 'active' && (isEmail ? u.email === normalized : Boolean(u.mobile) && mobile_(u.mobile) === normalized)
   );
   if (!user || !user.passwordHash || hashPassword_(user.salt, password) !== user.passwordHash) {
     cache.put(attemptsKey, String(attempts + 1), 900);
