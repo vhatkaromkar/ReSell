@@ -143,20 +143,26 @@ function App() {
 
   async function submitAuth(e) {
     e.preventDefault()
-    const action = authMode === 'signUp' ? 'signUp' : 'signIn'
-    const result = await backendCall(action, authForm)
-    if (!result.ok) {
-      setNotice(result.error)
+    if (backendState !== 'live') {
+      setNotice('Connect and deploy the Google backend before creating an account.')
       return
     }
-    setStoredToken(result.data.token)
-    setUser(result.data.user)
-    setShowLogin(false)
-    setAuthForm({ name: '', email: '', password: '' })
-    setNotice('Welcome to ReSell, ' + result.data.user.name + '.')
-    if (backendState === 'live') {
+    try {
+      const action = authMode === 'signUp' ? 'signUp' : 'signIn'
+      const result = await backendCall(action, authForm)
+      if (!result.ok) {
+        setNotice(result.error)
+        return
+      }
+      setStoredToken(result.data.token)
+      setUser(result.data.user)
+      setShowLogin(false)
+      setAuthForm({ name: '', email: '', password: '' })
+      setNotice('Welcome to ReSell, ' + result.data.user.name + '.')
       const favorites = await backendCall('listFavorites', { token: result.data.token })
       if (favorites.ok) setSaved(favorites.data.items.map(item => item.listingId))
+    } catch (error) {
+      setNotice(error.message || 'Sign-in failed. Please try again.')
     }
   }
 
@@ -224,7 +230,7 @@ function App() {
             <input value={query} onChange={e => { setQuery(e.target.value); document.getElementById('browse')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }} placeholder="What are you looking for?" aria-label="Search listings"/>
             <button onClick={() => document.getElementById('browse')?.scrollIntoView({ behavior: 'smooth' })}>Search</button>
           </div>
-          <div className="hero-meta"><span><ShieldCheck size={15}/> Local community</span><span>•</span><span>Made for Mumbai</span></div>
+          <div className="hero-meta"><span><ShieldCheck size={15}/> Local community</span><span>•</span><span>Made for Mumbai</span><span>•</span><span>{backendState === 'live' ? 'Live marketplace' : backendState === 'checking' ? 'Connecting…' : backendState === 'error' ? 'Backend connection issue' : 'Preview mode'}</span></div>
         </div>
         <div className="hero-art">
           <div className="hero-photo"><img src="https://images.unsplash.com/photo-1490312278390-ab64016e0aa9?auto=format&fit=crop&w=1100&q=90" alt="Thoughtfully styled second-hand furniture"/></div>
